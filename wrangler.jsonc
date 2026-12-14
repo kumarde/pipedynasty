@@ -1,0 +1,25 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "secret-santa",
+	"main": "src/index.tsx",
+	"compatibility_date": "2026-12-01",
+	// Keep the *.workers.dev address live too (links already sent use it).
+	"workers_dev": true,
+	// Serve the site on the custom domain (Cloudflare manages its DNS record + certificate).
+	"routes": [
+		{ "pattern": "pipedynasty.com", "custom_domain": true }
+	],
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "secret-santa",
+			"database_id": "3a77169d-1101-4ed2-8183-54e94792feae"
+		}
+	],
+	// Non-secret config. Local dev overrides these from .dev.vars.
+	"vars": {
+		"EMAIL_PROVIDER": "resend",
+		// Must be an address on a domain you've verified in Resend.
+		"EMAIL_FROM": "Secret Santa <santa@pipedynasty.com>"
+	}
+}
