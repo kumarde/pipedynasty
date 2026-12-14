@@ -1,6 +1,7 @@
 import type { Context } from 'hono'
 import { deleteCookie, getSignedCookie, setSignedCookie } from 'hono/cookie'
 import type { AppEnv, Env } from './env'
+import { copy } from './copy'
 import { sendEmail } from './email'
 
 type C = Context<AppEnv>
@@ -38,8 +39,7 @@ export async function sendCode(env: Env, email: string): Promise<'sent' | 'wait'
   )
     .bind(email, code, now() + CODE_TTL, now())
     .run()
-  await sendEmail(env, email, `Your Secret Santa code: ${code}`,
-    `Your sign-in code is ${code}. It expires in 10 minutes.\n\nIf you didn't ask for this, you can ignore this email.`)
+  await sendEmail(env, email, copy.emails.signInCode({ code, minutes: CODE_TTL / 60 }))
   return 'sent'
 }
 

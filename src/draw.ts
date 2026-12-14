@@ -1,6 +1,9 @@
+import { copy } from './copy'
+
 export class DrawError extends Error {}
 
 const MAX_TRIES = 100_000
+const MIN_PEOPLE = 3
 
 function randomInt(n: number): number {
   return crypto.getRandomValues(new Uint32Array(1))[0] % n
@@ -21,7 +24,7 @@ function shuffle<T>(items: T[]): T[] {
  * (shuffle until valid), so every valid assignment is equally likely.
  */
 export function draw(ids: number[], excluded: [number, number][]): Map<number, number> {
-  if (ids.length < 3) throw new DrawError('Need at least 3 participants to draw.')
+  if (ids.length < MIN_PEOPLE) throw new DrawError(copy.draw.tooFewPeople(MIN_PEOPLE))
   const blocked = new Set(excluded.flatMap(([a, b]) => [`${a}:${b}`, `${b}:${a}`]))
   const ok = (g: number, r: number) => g !== r && !blocked.has(`${g}:${r}`)
 
@@ -31,5 +34,5 @@ export function draw(ids: number[], excluded: [number, number][]): Map<number, n
       return new Map(ids.map((g, i) => [g, receivers[i]]))
     }
   }
-  throw new DrawError("Couldn't find a valid draw. The exclusions are probably too strict.")
+  throw new DrawError(copy.draw.impossible)
 }

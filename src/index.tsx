@@ -5,6 +5,7 @@ import type { Child } from 'hono/jsx'
 import type { AppEnv, Env } from './env'
 import { clearSession, getSession, normalizeEmail, randomToken, sendCode, setSession, verifyCode } from './auth'
 import { draw, DrawError } from './draw'
+import { copy } from './copy'
 import { sendEmail } from './email'
 
 type C = Context<AppEnv>
@@ -21,7 +22,7 @@ app.use(async (c, next) => {
   ].filter(Boolean)
   if (missing.length) {
     console.error(`Misconfigured: missing ${missing.join(', ')}`)
-    return c.text('This site is misconfigured. The admin can find details in the Worker logs.', 500)
+    return c.text(copy.site.misconfigured, 500)
   }
   await next()
 })
@@ -37,6 +38,9 @@ const WISHLIST_NOTIFY_GAP = 60 * 60
 function flash(c: C, msg: string) {
   setCookie(c, 'flash', msg, { path: '/', maxAge: 60, httpOnly: true, sameSite: 'Lax' })
 }
+
+/** Inline onsubmit handler that asks for confirmation (JSON-quoted so any text is safe). */
+const confirmJs = (msg: string) => `return confirm(${JSON.stringify(msg)})`
 
 /** Only allow same-site relative redirects. */
 const safeNext = (next?: string) => (next && next.startsWith('/') && !next.startsWith('//') ? next : '/')
@@ -68,14 +72,14 @@ function Page(c: C, title: string, body: Child) {
       <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
-        <title>{title} · Secret Santa</title>
+        <title>{copy.site.pageTitle(title)}</title>
         <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css" />
         <style>{`form.inline{display:inline;margin:0} form.inline button{padding:.2rem .6rem;margin:0;width:auto}`}</style>
       </head>
       <body>
         <main class="container">
           <nav>
-            <ul><li><a href="/"><strong>🎁 Secret Santa</strong></a></li></ul>
+            <ul><li><a href="/"><strong>{copy.site.nav}</strong></a></li></ul>
           </nav>
           {msg && <article>{msg}</article>}
           <h2>{title}</h2>
@@ -90,16 +94,16 @@ const EmailForm = ({ next }: { next: string }) => (
   <form method="post" action="/login">
     <input type="hidden" name="next" value={next} />
     <label>
-      Your email
-      <input name="email" type="email" placeholder="you@example.com" required autocomplete="email" />
+      {copy.signIn.emailLabel}
+      <input name="email" type="email" placeholder={copy.signIn.emailPlaceholder} required autocomplete="email" />
     </label>
-    <button type="submit">Email me a code</button>
+    <button type="submit">{copy.signIn.sendCodeButton}</button>
   </form>
 )
 
 const Wishlist = ({ text }: { text: string }) => {
   const items = text.split('\n').map((s) => s.trim()).filter(Boolean)
-  return items.length ? <ul>{items.map((i) => <li>{i}</li>)}</ul> : <p><em>No wishlist yet.</em></p>
+  return items.length ? <ul>{items.map((i) => <li>{i}</li>)}</ul> : <p><em>{copy.event.emptyWishlist}</em></p>
 }
 
 // ---------- sign-in (one flow for everyone; admins are just emails in the admins table) ----------
@@ -107,8 +111,8 @@ const Wishlist = ({ text }: { text: string }) => {
 app.get('/', async (c) => {
   const email = await getSession(c)
   if (!email) {
-    return Page(c, 'Sign in', <>
-      <p>Enter your email and we'll send you a one-time code.</p>
+    return Page(c, copy.signIn.title, <>
+      <p>{copy.signIn.intro}</p>
       <EmailForm next={safeNext(c.req.query('next'))} />
     </>)
   }
@@ -116,12 +120,12 @@ app.get('/', async (c) => {
     `SELECT e.id, e.name FROM participants p JOIN events e ON e.id = p.event_id
      WHERE p.email = ? ORDER BY e.created_at DESC`,
   ).bind(email).all<{ id: number; name: string }>()
-  return Page(c, 'Your events', <>
+  return Page(c, copy.home.title, <>
     {results.length
       ? <ul>{results.map((e) => <li><a href={`/e/${e.id}`}>{e.name}</a></li>)}</ul>
-      : <p>You're not in any events yet. Ask the organizer for a join link.</p>}
-    {(await isAdmin(c.env, email)) && <p><a href="/admin/">Admin dashboard →</a></p>}
-    <form method="post" action="/logout"><button class="secondary outline">Sign out ({email})</button></form>
+      : <p>{copy.home.noEvents}</p>}
+    {(await isAdmin(c.env, email)) && <p><a href="/admin/">{copy.home.adminLink}</a></p>}
+    <form method="post" action="/logout"><button class="secondary outline">{copy.home.signOut(email)}</button></form>
   </>)
 })
 
@@ -130,14 +134,14 @@ app.post('/login', async (c) => {
   const email = normalizeEmail(f.email ?? '')
   const next = safeNext(f.next)
   if (!email) {
-    flash(c, "That doesn't look like an email address.")
+    flash(c, copy.signIn.invalidEmail)
     return c.redirect(next === '/' ? '/' : `/?next=${encodeURIComponent(next)}`)
   }
   try {
-    if ((await sendCode(c.env, email)) === 'wait') flash(c, 'A code was just sent. Wait a minute before asking for another.')
+    if ((await sendCode(c.env, email)) === 'wait') flash(c, copy.signIn.codeAlreadySent)
   } catch (e) {
     console.error(e)
-    flash(c, "Sorry, we couldn't send the email. Try again in a minute.")
+    flash(c, copy.signIn.emailFailed)
     return c.redirect(next === '/' ? '/' : `/?next=${encodeURIComponent(next)}`)
   }
   return c.redirect(`/login/verify?${new URLSearchParams({ email, next })}`)
@@ -146,13 +150,13 @@ app.post('/login', async (c) => {
 app.get('/login/verify', (c) => {
   const email = c.req.query('email') ?? ''
   const next = safeNext(c.req.query('next'))
-  return Page(c, 'Check your email', <>
-    <p>We sent a 6-digit code to {email}. It may take a minute, and it might land in spam.</p>
+  return Page(c, copy.signIn.verifyTitle, <>
+    <p>{copy.signIn.verifyIntro(email)}</p>
     <form method="post" action="/login/verify">
       <input type="hidden" name="email" value={email} />
       <input type="hidden" name="next" value={next} />
       <input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" required autofocus />
-      <button type="submit">Sign in</button>
+      <button type="submit">{copy.signIn.verifyButton}</button>
     </form>
   </>)
 })
@@ -162,7 +166,7 @@ app.post('/login/verify', async (c) => {
   const email = normalizeEmail(f.email ?? '')
   const next = safeNext(f.next)
   if (!email || !(await verifyCode(c.env, email, f.code ?? ''))) {
-    flash(c, 'That code is wrong or expired. Try again, or request a new one.')
+    flash(c, copy.signIn.wrongCode)
     return c.redirect(`/login/verify?${new URLSearchParams({ email: email ?? '', next })}`)
   }
   await setSession(c, email)
@@ -180,7 +184,7 @@ app.post('/logout', (c) => {
 app.get('/j/:code', async (c) => {
   const event = await c.env.DB.prepare('SELECT id, name, join_code FROM events WHERE join_code = ?')
     .bind(c.req.param('code')).first<Event>()
-  if (!event) return Page(c, 'Link not found', <p>This join link isn't valid. Ask the organizer for a new one.</p>)
+  if (!event) return Page(c, copy.join.badLinkTitle, <p>{copy.join.badLink}</p>)
 
   const email = await getSession(c)
   if (email) {
@@ -189,18 +193,18 @@ app.get('/j/:code', async (c) => {
     if (member) return c.redirect(`/e/${event.id}`)
   }
   if (await isDrawn(c.env, event.id)) {
-    return Page(c, event.name, <p>Matches have already been drawn, so joining is closed. Ask the organizer to add you.</p>)
+    return Page(c, event.name, <p>{copy.join.closed}</p>)
   }
   if (!email) {
-    return Page(c, `Join ${event.name}`, <>
-      <p>First, verify your email.</p>
+    return Page(c, copy.join.title(event.name), <>
+      <p>{copy.join.verifyFirst}</p>
       <EmailForm next={`/j/${event.join_code}`} />
     </>)
   }
-  return Page(c, `Join ${event.name}`, (
+  return Page(c, copy.join.title(event.name), (
     <form method="post">
-      <label>Your name (as your Santa will see it)<input name="name" required maxlength={60} autofocus /></label>
-      <button type="submit">Join</button>
+      <label>{copy.join.nameLabel}<input name="name" required maxlength={60} autofocus /></label>
+      <button type="submit">{copy.join.button}</button>
     </form>
   ))
 })
@@ -215,7 +219,7 @@ app.post('/j/:code', async (c) => {
   if (!name) return c.redirect(`/j/${c.req.param('code')}`)
   await c.env.DB.prepare('INSERT OR IGNORE INTO participants (event_id, name, email) VALUES (?, ?, ?)')
     .bind(event.id, name, email).run()
-  flash(c, "You're in! Add a wishlist so your Santa knows what to get you.")
+  flash(c, copy.join.joined)
   return c.redirect(`/e/${event.id}`)
 })
 
@@ -228,7 +232,7 @@ async function membership(c: C) {
   const me = event && (await c.env.DB.prepare(
     'SELECT id, name, email, wishlist FROM participants WHERE event_id = ? AND email = ?',
   ).bind(eventId, email).first<Participant>())
-  if (!event || !me) return { notFound: Page(c, 'Not found', <p>You're not part of this event.</p>) }
+  if (!event || !me) return { notFound: Page(c, copy.event.notMemberTitle, <p>{copy.event.notMember}</p>) }
   return { event, me }
 }
 
@@ -245,16 +249,16 @@ app.get('/e/:id', async (c) => {
 
   return Page(c, event.name, <>
     <article>
-      <header><strong>Your match</strong></header>
+      <header><strong>{copy.event.matchHeading}</strong></header>
       {match
-        ? <><p>You're buying for: <strong>{match.name}</strong></p><Wishlist text={match.wishlist} /></>
-        : <p>Matches haven't been drawn yet. We'll email you when they are.</p>}
+        ? <><p>{copy.event.buyingFor} <strong>{match.name}</strong></p><Wishlist text={match.wishlist} /></>
+        : <p>{copy.event.notDrawnYet}</p>}
     </article>
     <article>
-      <header><strong>Your wishlist</strong> ({me.name})</header>
+      <header><strong>{copy.event.wishlistHeading}</strong> ({me.name})</header>
       <form method="post" action={`/e/${event.id}/wishlist`}>
-        <textarea name="wishlist" rows={6} placeholder="One item per line">{me.wishlist}</textarea>
-        <button type="submit">Save wishlist</button>
+        <textarea name="wishlist" rows={6} placeholder={copy.event.wishlistPlaceholder}>{me.wishlist}</textarea>
+        <button type="submit">{copy.event.saveWishlistButton}</button>
       </form>
     </article>
   </>)
@@ -278,13 +282,13 @@ app.post('/e/:id/wishlist', async (c) => {
   if (santa) {
     await c.env.DB.prepare('UPDATE participants SET wishlist_notified_at = ? WHERE id = ?').bind(now(), me.id).run()
     try {
-      await sendEmail(c.env, santa.email, `🎁 Your match updated their wishlist (${event.name})`,
-        `Your Secret Santa match just updated their wishlist. Take a look:\n${origin(c)}/e/${event.id}`)
+      await sendEmail(c.env, santa.email,
+        copy.emails.wishlistUpdated({ event: event.name, link: `${origin(c)}/e/${event.id}` }))
     } catch (e) {
       console.error(e) // the save itself succeeded; don't fail the request over the notification
     }
   }
-  flash(c, 'Wishlist saved.')
+  flash(c, copy.event.wishlistSaved)
   return c.redirect(`/e/${event.id}`)
 })
 
@@ -294,7 +298,7 @@ app.post('/e/:id/wishlist', async (c) => {
 app.use('/admin/*', async (c, next) => {
   const email = await getSession(c)
   if (!email) return c.redirect('/?next=/admin/')
-  if (!(await isAdmin(c.env, email))) return Page(c, 'Not allowed', <p>{email} isn't an admin.</p>)
+  if (!(await isAdmin(c.env, email))) return Page(c, copy.admin.notAllowedTitle, <p>{copy.admin.notAllowed(email)}</p>)
   c.set('email', email)
   await next()
 })
@@ -307,20 +311,21 @@ app.get('/admin/', async (c) => {
      FROM events e LEFT JOIN participants p ON p.event_id = e.id
      GROUP BY e.id ORDER BY e.created_at DESC`,
   ).all<{ id: number; name: string; n: number; drawn: number }>()
-  return Page(c, 'Admin', <>
+  const t = copy.admin.dashboard
+  return Page(c, t.title, <>
     <table>
-      <thead><tr><th>Event</th><th>People</th><th>Drawn</th></tr></thead>
+      <thead><tr><th>{t.eventColumn}</th><th>{t.peopleColumn}</th><th>{t.drawnColumn}</th></tr></thead>
       <tbody>
         {results.map((e) => (
-          <tr><td><a href={`/admin/e/${e.id}`}>{e.name}</a></td><td>{e.n}</td><td>{e.drawn ? '✓' : ''}</td></tr>
+          <tr><td><a href={`/admin/e/${e.id}`}>{e.name}</a></td><td>{e.n}</td><td>{e.drawn ? t.drawnMark : ''}</td></tr>
         ))}
       </tbody>
     </table>
     <form method="post" action="/admin/events" role="group">
-      <input name="name" placeholder="New event name, e.g. Friends 2026" required />
-      <button type="submit">Create</button>
+      <input name="name" placeholder={t.newEventPlaceholder} required />
+      <button type="submit">{t.createButton}</button>
     </form>
-    <p><a href="/admin/admins">Manage admins</a></p>
+    <p><a href="/admin/admins">{t.manageAdmins}</a></p>
   </>)
 })
 
@@ -347,21 +352,22 @@ app.get('/admin/e/:id', async (c) => {
   const base = `/admin/e/${event.id}`
   const joinLink = `${origin(c)}/j/${event.join_code}`
   const options = people.map((p) => <option value={p.id}>{p.name}</option>)
-  const rosterWarning = drawn ? "return confirm('Changing the roster clears the current draw. Continue?')" : undefined
+  const t = copy.admin.event
+  const rosterWarning = drawn ? confirmJs(t.confirmRosterChange) : undefined
 
   return Page(c, event.name, <>
-    <p>Join link: <code>{joinLink}</code></p>
-    <p>Status: {drawn ? <strong>Matches drawn ✓</strong> : 'Not drawn yet'} · {people.length} people</p>
+    <p>{t.joinLink} <code>{joinLink}</code></p>
+    <p>{t.status} {drawn ? <strong>{t.drawn}</strong> : t.notDrawn} · {t.peopleCount(people.length)}</p>
 
-    <h4>Participants</h4>
+    <h4>{t.participantsHeading}</h4>
     <table>
       <tbody>
         {people.map((p) => (
           <tr>
-            <td>{p.name}</td><td>{p.email}</td><td>{p.wishlist.trim() ? '📝 wishlist' : ''}</td>
+            <td>{p.name}</td><td>{p.email}</td><td>{p.wishlist.trim() ? t.hasWishlist : ''}</td>
             <td>
               <form class="inline" method="post" action={`${base}/participants/${p.id}/delete`} onsubmit={rosterWarning}>
-                <button class="secondary outline">Remove</button>
+                <button class="secondary outline">{copy.admin.removeButton}</button>
               </form>
             </td>
           </tr>
@@ -369,19 +375,19 @@ app.get('/admin/e/:id', async (c) => {
       </tbody>
     </table>
     <form method="post" action={`${base}/participants`} role="group" onsubmit={rosterWarning}>
-      <input name="name" placeholder="Name" required />
-      <input name="email" type="email" placeholder="Email" required />
-      <button type="submit">Add</button>
+      <input name="name" placeholder={t.namePlaceholder} required />
+      <input name="email" type="email" placeholder={t.emailPlaceholder} required />
+      <button type="submit">{t.addButton}</button>
     </form>
 
-    <h4>Exclusions (these pairs never draw each other)</h4>
+    <h4>{t.exclusionsHeading}</h4>
     <ul>
       {excl.map((x) => (
         <li>
           {x.a_name} ↔ {x.b_name}{' '}
           <form class="inline" method="post" action={`${base}/exclusions/delete`}>
             <input type="hidden" name="a" value={x.a_id} /><input type="hidden" name="b" value={x.b_id} />
-            <button class="secondary outline">Remove</button>
+            <button class="secondary outline">{copy.admin.removeButton}</button>
           </form>
         </li>
       ))}
@@ -389,26 +395,24 @@ app.get('/admin/e/:id', async (c) => {
     <form method="post" action={`${base}/exclusions`} role="group">
       <select name="a" required>{options}</select>
       <select name="b" required>{options}</select>
-      <button type="submit">Add exclusion</button>
+      <button type="submit">{t.addExclusionButton}</button>
     </form>
 
-    <h4>Actions</h4>
+    <h4>{t.actionsHeading}</h4>
     <div role="group">
       <form method="post" action={`${base}/draw`}
-        onsubmit={drawn ? "return confirm('Redraw? Everyone gets a new match.')" : undefined}>
-        <button type="submit">{drawn ? 'Redraw matches' : 'Draw matches'}</button>
+        onsubmit={drawn ? confirmJs(t.confirmRedraw) : undefined}>
+        <button type="submit">{drawn ? t.redrawButton : t.drawButton}</button>
       </form>
       <form method="post" action={`${base}/notify`}
-        onsubmit={`return confirm('Email all ${people.length} participants?')`}>
-        <button type="submit" class="secondary">
-          {drawn ? 'Email everyone: matches are drawn' : "Email everyone: you're in"}
-        </button>
+        onsubmit={confirmJs(t.confirmNotify(people.length))}>
+        <button type="submit" class="secondary">{drawn ? t.notifyDrawnButton : t.notifyJoinedButton}</button>
       </form>
     </div>
-    <form method="post" action={`${base}/delete`} onsubmit="return confirm('Delete this event and everything in it?')">
-      <button class="contrast outline">Delete event</button>
+    <form method="post" action={`${base}/delete`} onsubmit={confirmJs(t.confirmDelete)}>
+      <button class="contrast outline">{t.deleteButton}</button>
     </form>
-    <p><a href="/admin/">← All events</a></p>
+    <p><a href="/admin/">{copy.admin.backToEvents}</a></p>
   </>)
 })
 
@@ -421,13 +425,13 @@ app.post('/admin/e/:id/participants', async (c) => {
   const email = normalizeEmail(f.email ?? '')
   const name = (f.name ?? '').trim()
   if (!email || !name) {
-    flash(c, 'Need a name and a valid email.')
+    flash(c, copy.admin.event.needNameAndEmail)
   } else {
     const [ins] = await c.env.DB.batch([
       c.env.DB.prepare('INSERT OR IGNORE INTO participants (event_id, name, email) VALUES (?, ?, ?)').bind(eventId, name, email),
       clearMatches(c.env, eventId),
     ])
-    if (!ins.meta.changes) flash(c, 'Someone with that email is already in this event.')
+    if (!ins.meta.changes) flash(c, copy.admin.event.alreadyInEvent)
   }
   return c.redirect(`/admin/e/${eventId}`)
 })
@@ -445,7 +449,7 @@ app.post('/admin/e/:id/exclusions', async (c) => {
   const eventId = Number(c.req.param('id'))
   const f = await form(c)
   const [a, b] = [Number(f.a), Number(f.b)].sort((x, y) => x - y)
-  if (a === b) flash(c, 'Pick two different people.')
+  if (a === b) flash(c, copy.admin.event.pickTwoDifferent)
   else {
     await c.env.DB.prepare(
       `INSERT OR IGNORE INTO exclusions (event_id, a_id, b_id)
@@ -473,7 +477,7 @@ app.post('/admin/e/:id/draw', async (c) => {
     const pairs = draw(people.map((p) => p.id), excl.map((x) => [x.a_id, x.b_id]))
     const insert = c.env.DB.prepare('INSERT INTO matches (event_id, giver_id, receiver_id) VALUES (?, ?, ?)')
     await c.env.DB.batch([clearMatches(c.env, eventId), ...[...pairs].map(([g, r]) => insert.bind(eventId, g, r))])
-    flash(c, 'Matches drawn! Use "Email everyone" to let people know.')
+    flash(c, copy.admin.event.drawSucceeded)
   } catch (e) {
     if (!(e instanceof DrawError)) throw e
     flash(c, e.message)
@@ -488,26 +492,25 @@ app.post('/admin/e/:id/notify', async (c) => {
     .bind(event.id).all<{ name: string; email: string }>()
   const link = `${origin(c)}/e/${event.id}`
   const drawn = await isDrawn(c.env, event.id)
-  const results = await Promise.allSettled(people.map((p) => drawn
-    ? sendEmail(c.env, p.email, `🎁 Secret Santa matches are drawn (${event.name})`,
-        `Hi ${p.name}!\n\nMatches for ${event.name} are drawn. See who you're buying for:\n${link}`)
-    : sendEmail(c.env, p.email, `🎁 You're in the ${event.name} Secret Santa`,
-        `Hi ${p.name}!\n\nYou're in the ${event.name} Secret Santa. Add your wishlist here:\n${link}\n\nWe'll email you again when matches are drawn.`)))
+  const message = drawn ? copy.emails.matchesDrawn : copy.emails.youreIn
+  const results = await Promise.allSettled(people.map((p) =>
+    sendEmail(c.env, p.email, message({ name: p.name, event: event.name, link }))))
   const failed = results.filter((r) => r.status === 'rejected')
   failed.forEach((r) => console.error((r as PromiseRejectedResult).reason))
-  flash(c, `Sent ${results.length - failed.length} emails${failed.length ? `, ${failed.length} failed (see logs)` : ''}.`)
+  flash(c, copy.admin.event.emailsSent(results.length - failed.length, failed.length))
   return c.redirect(`/admin/e/${event.id}`)
 })
 
 app.post('/admin/e/:id/delete', async (c) => {
   await c.env.DB.prepare('DELETE FROM events WHERE id = ?').bind(Number(c.req.param('id'))).run()
-  flash(c, 'Event deleted.')
+  flash(c, copy.admin.dashboard.eventDeleted)
   return c.redirect('/admin/')
 })
 
 app.get('/admin/admins', async (c) => {
   const { results } = await c.env.DB.prepare('SELECT email FROM admins ORDER BY email').all<{ email: string }>()
-  return Page(c, 'Admins', <>
+  const t = copy.admin.admins
+  return Page(c, t.title, <>
     <ul>
       {results.map((a) => (
         <li>
@@ -515,17 +518,17 @@ app.get('/admin/admins', async (c) => {
           {a.email !== c.get('email') && (
             <form class="inline" method="post" action="/admin/admins/delete">
               <input type="hidden" name="email" value={a.email} />
-              <button class="secondary outline">Remove</button>
+              <button class="secondary outline">{copy.admin.removeButton}</button>
             </form>
           )}
         </li>
       ))}
     </ul>
     <form method="post" action="/admin/admins" role="group">
-      <input name="email" type="email" placeholder="Their email" required />
-      <button type="submit">Add admin</button>
+      <input name="email" type="email" placeholder={t.emailPlaceholder} required />
+      <button type="submit">{t.addButton}</button>
     </form>
-    <p><a href="/admin/">← All events</a></p>
+    <p><a href="/admin/">{copy.admin.backToEvents}</a></p>
   </>)
 })
 

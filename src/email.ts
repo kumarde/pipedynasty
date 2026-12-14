@@ -1,7 +1,8 @@
+import type { Email } from './copy'
 import type { Env } from './env'
 
 /** Send one plain-text email. With EMAIL_PROVIDER=console (local dev) it only logs. */
-export async function sendEmail(env: Env, to: string, subject: string, text: string): Promise<void> {
+export async function sendEmail(env: Env, to: string, { subject, text }: Email): Promise<void> {
   if (env.EMAIL_PROVIDER !== 'resend') {
     console.log(`[email -> ${to}] ${subject}\n${text}`)
     return

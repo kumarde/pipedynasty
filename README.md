@@ -25,6 +25,7 @@ Admins never see who drew whom. Changing the roster after a draw clears the draw
 
 ```
 src/index.tsx   pages + routes
+src/copy.ts     all user-facing text: pages, buttons, flash messages, emails
 src/auth.ts     email one-time codes + signed-cookie session
 src/email.ts    Resend (or console logging in dev)
 src/draw.ts     matching (no self-matches, respects exclusions)
