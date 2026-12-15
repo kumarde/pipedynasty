@@ -11,6 +11,7 @@ A small Secret Santa site that runs on Cloudflare Workers with D1.
 **What participants can do**
 - Join through a link.
 - Keep a wishlist.
+- Add a mailing address. Only their Santa and admins can see it.
 - See who they're buying for after the draw.
 - Get an email when their match updates their wishlist (at most once an hour).
 
@@ -29,6 +30,7 @@ src/copy.ts     all user-facing text: pages, buttons, flash messages, emails
 src/auth.ts     email one-time codes + signed-cookie session
 src/email.ts    Resend (or console logging in dev)
 src/draw.ts     matching (no self-matches, respects exclusions)
+src/address.ts  mailing address validation + formatting
 migrations/     D1 schema
 ```
 

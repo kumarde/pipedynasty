@@ -24,7 +24,7 @@ export const copy = {
     }),
     youreIn: ({ name, event, link }: { name: string; event: string; link: string }) => ({
       subject: `🎁 You're in the ${event} ${SITE}`,
-      text: `Hi ${name}!\n\nYou're in the ${event} ${SITE}. Add your wishlist here:\n${link}\n\n`
+      text: `Hi ${name}!\n\nYou're in the ${event} ${SITE}. Add your wishlist and mailing address here:\n${link}\n\n`
         + `You will get another email when matches are drawn!`,
     }),
     matchesDrawn: ({ name, event, link }: { name: string; event: string; link: string }) => ({
@@ -69,7 +69,7 @@ export const copy = {
     verifyFirst: 'First, verify your email.',
     nameLabel: 'Your name (as your Santa will see it)',
     button: 'Join',
-    joined: "You're in! Add a wishlist so your Santa knows what to get you.",
+    joined: "You're in! Add a wishlist and your mailing address so your Santa knows what to get you and where to send it.",
   },
 
   event: {
@@ -83,6 +83,38 @@ export const copy = {
     emptyWishlist: 'No wishlist yet.',
     saveWishlistButton: 'Save wishlist',
     wishlistSaved: 'Wishlist saved.',
+
+    shipTo: 'Ship to:',
+    matchNoAddress: "They haven't added a mailing address yet.",
+  },
+
+  /** The participant's own address form, and its validation messages. */
+  address: {
+    heading: 'Your mailing address',
+    privacyNote: 'Only your Santa and the organizers can see this. Clear every field to remove it.',
+    labels: {
+      line1: 'Street address',
+      line2: 'Apartment, suite, etc. (optional)',
+      city: 'City',
+      region: 'State / province',
+      postal: 'ZIP / postal code',
+      country: 'Country',
+    },
+    defaultCountry: 'United States',
+    saveButton: 'Save address',
+    saved: 'Address saved.',
+    removed: 'Address removed.',
+    errors: {
+      tooLong: (field: string, max: number) => `${field} must be at most ${max} characters.`,
+      line1Required: 'Enter a street address.',
+      line1Invalid: "That street address doesn't look right.",
+      cityRequired: 'Enter a city.',
+      cityInvalid: "That city doesn't look right.",
+      countryRequired: 'Enter a country.',
+      usState: 'Enter a 2-letter US state code, e.g. CA or NY.',
+      usZip: 'Enter a 5-digit ZIP code (or ZIP+4, e.g. 12345-6789).',
+      postalInvalid: 'Postal codes can only have letters, numbers, spaces and dashes.',
+    },
   },
 
   admin: {
@@ -112,6 +144,7 @@ export const copy = {
 
       participantsHeading: 'Participants',
       hasWishlist: '📝 wishlist',
+      noAddress: 'No address',
       namePlaceholder: 'Name',
       emailPlaceholder: 'Email',
       addButton: 'Add',

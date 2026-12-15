@@ -7,6 +7,7 @@ import { clearSession, getSession, normalizeEmail, randomToken, sendCode, setSes
 import { draw, DrawError } from './draw'
 import { copy } from './copy'
 import { sendEmail } from './email'
+import { ADDRESS_MAX, EMPTY_ADDRESS, addressLines, loadAddress, parseAddress, type Address } from './address'
 
 type C = Context<AppEnv>
 
@@ -59,7 +60,7 @@ async function isAdmin(env: Env, email: string): Promise<boolean> {
 }
 
 type Event = { id: number; name: string; join_code: string }
-type Participant = { id: number; name: string; email: string; wishlist: string }
+type Participant = { id: number; name: string; email: string; wishlist: string; address: string | null }
 
 const getEvent = (env: Env, id: number) =>
   env.DB.prepare('SELECT id, name, join_code FROM events WHERE id = ?').bind(id).first<Event>()
@@ -73,13 +74,14 @@ function Page(c: C, title: string, body: Child) {
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <title>{copy.site.pageTitle(title)}</title>
+        <link rel="icon" type="image/jpeg" href="/pipe.jpeg" />
         <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css" />
-        <style>{`form.inline{display:inline;margin:0} form.inline button{padding:.2rem .6rem;margin:0;width:auto}`}</style>
+        <style>{`form.inline{display:inline;margin:0} form.inline button{padding:.2rem .6rem;margin:0;width:auto} address{font-style:normal;margin:0} td.small{font-size:.85em} .errors{color:var(--pico-del-color)} img.logo{height:1.4em;width:auto;vertical-align:middle}`}</style>
       </head>
       <body>
         <main class="container">
           <nav>
-            <ul><li><a href="/"><strong>{copy.site.nav}</strong></a></li></ul>
+            <ul><li><a href="/"><strong>{copy.site.nav}</strong> <img src="/pipe.jpeg" alt="" class="logo" /></a></li></ul>
           </nav>
           {msg && <article>{msg}</article>}
           <h2>{title}</h2>
@@ -104,6 +106,40 @@ const EmailForm = ({ next }: { next: string }) => (
 const Wishlist = ({ text }: { text: string }) => {
   const items = text.split('\n').map((s) => s.trim()).filter(Boolean)
   return items.length ? <ul>{items.map((i) => <li>{i}</li>)}</ul> : <p><em>{copy.event.emptyWishlist}</em></p>
+}
+
+const AddressBlock = ({ address }: { address: Address }) => (
+  <address>{addressLines(address).map((line, i) => <>{i > 0 && <br />}{line}</>)}</address>
+)
+
+const AddressOrNote = ({ json, note }: { json: string | null; note: string }) => {
+  const a = loadAddress(json)
+  return a ? <AddressBlock address={a} /> : <em>{note}</em>
+}
+
+const AddressForm = ({ action, value, errors }: { action: string; value: Address; errors: string[] }) => {
+  const t = copy.address
+  // No `required` attributes: submitting every field blank is how you remove your address.
+  const field = (k: keyof Address, autocomplete: string) => (
+    <label>
+      {t.labels[k]}
+      <input name={k} value={value[k]} maxlength={ADDRESS_MAX[k]} autocomplete={autocomplete} />
+    </label>
+  )
+  return (
+    <form method="post" action={action}>
+      {errors.length > 0 && <ul class="errors" role="alert">{errors.map((e) => <li>{e}</li>)}</ul>}
+      {field('line1', 'address-line1')}
+      {field('line2', 'address-line2')}
+      <div class="grid">
+        {field('city', 'address-level2')}
+        {field('region', 'address-level1')}
+        {field('postal', 'postal-code')}
+      </div>
+      {field('country', 'country-name')}
+      <button type="submit">{t.saveButton}</button>
+    </form>
+  )
 }
 
 // ---------- sign-in (one flow for everyone; admins are just emails in the admins table) ----------
@@ -230,28 +266,30 @@ async function membership(c: C) {
   if (!email) return { redirect: c.redirect(`/?next=/e/${eventId}`) }
   const event = await getEvent(c.env, eventId)
   const me = event && (await c.env.DB.prepare(
-    'SELECT id, name, email, wishlist FROM participants WHERE event_id = ? AND email = ?',
+    'SELECT id, name, email, wishlist, address FROM participants WHERE event_id = ? AND email = ?',
   ).bind(eventId, email).first<Participant>())
   if (!event || !me) return { notFound: Page(c, copy.event.notMemberTitle, <p>{copy.event.notMember}</p>) }
   return { event, me }
 }
 
-app.get('/e/:id', async (c) => {
-  const m = await membership(c)
-  if (m.redirect) return m.redirect
-  if (m.notFound) return m.notFound
-  const { event, me } = m as { event: Event; me: Participant }
-
+/** A participant's event page. `addressForm` re-shows a rejected address submission with its errors. */
+async function eventPage(c: C, event: Event, me: Participant, addressForm?: { value: Address; errors: string[] }) {
   const match = await c.env.DB.prepare(
-    `SELECT p.name, p.wishlist FROM matches m JOIN participants p ON p.id = m.receiver_id
+    `SELECT p.name, p.wishlist, p.address FROM matches m JOIN participants p ON p.id = m.receiver_id
      WHERE m.event_id = ? AND m.giver_id = ?`,
-  ).bind(event.id, me.id).first<{ name: string; wishlist: string }>()
+  ).bind(event.id, me.id).first<{ name: string; wishlist: string; address: string | null }>()
+  const myAddress = addressForm?.value ?? loadAddress(me.address) ?? { ...EMPTY_ADDRESS, country: copy.address.defaultCountry }
 
   return Page(c, event.name, <>
     <article>
       <header><strong>{copy.event.matchHeading}</strong></header>
       {match
-        ? <><p>{copy.event.buyingFor} <strong>{match.name}</strong></p><Wishlist text={match.wishlist} /></>
+        ? <>
+            <p>{copy.event.buyingFor} <strong>{match.name}</strong></p>
+            <Wishlist text={match.wishlist} />
+            <p><strong>{copy.event.shipTo}</strong></p>
+            <div><AddressOrNote json={match.address} note={copy.event.matchNoAddress} /></div>
+          </>
         : <p>{copy.event.notDrawnYet}</p>}
     </article>
     <article>
@@ -261,7 +299,36 @@ app.get('/e/:id', async (c) => {
         <button type="submit">{copy.event.saveWishlistButton}</button>
       </form>
     </article>
+    <article id="address">
+      <header><strong>{copy.address.heading}</strong></header>
+      <p><small>{copy.address.privacyNote}</small></p>
+      <AddressForm action={`/e/${event.id}/address`} value={myAddress} errors={addressForm?.errors ?? []} />
+    </article>
   </>)
+}
+
+app.get('/e/:id', async (c) => {
+  const m = await membership(c)
+  if (m.redirect) return m.redirect
+  if (m.notFound) return m.notFound
+  const { event, me } = m as { event: Event; me: Participant }
+  return eventPage(c, event, me)
+})
+
+app.post('/e/:id/address', async (c) => {
+  const m = await membership(c)
+  if (m.redirect) return m.redirect
+  if (m.notFound) return m.notFound
+  const { event, me } = m as { event: Event; me: Participant }
+  const result = parseAddress(await form(c))
+  if (!result.ok) {
+    c.status(422)
+    return eventPage(c, event, me, { value: result.address, errors: result.errors })
+  }
+  await c.env.DB.prepare('UPDATE participants SET address = ? WHERE id = ?')
+    .bind(result.address && JSON.stringify(result.address), me.id).run()
+  flash(c, result.address ? copy.address.saved : copy.address.removed)
+  return c.redirect(`/e/${event.id}#address`)
 })
 
 app.post('/e/:id/wishlist', async (c) => {
@@ -341,7 +408,7 @@ app.get('/admin/e/:id', async (c) => {
   const event = await getEvent(c.env, Number(c.req.param('id')))
   if (!event) return c.notFound()
   const [{ results: people }, { results: excl }, drawn] = await Promise.all([
-    c.env.DB.prepare('SELECT id, name, email, wishlist FROM participants WHERE event_id = ? ORDER BY name')
+    c.env.DB.prepare('SELECT id, name, email, wishlist, address FROM participants WHERE event_id = ? ORDER BY name')
       .bind(event.id).all<Participant>(),
     c.env.DB.prepare(
       `SELECT x.a_id, x.b_id, a.name AS a_name, b.name AS b_name FROM exclusions x
@@ -365,6 +432,7 @@ app.get('/admin/e/:id', async (c) => {
         {people.map((p) => (
           <tr>
             <td>{p.name}</td><td>{p.email}</td><td>{p.wishlist.trim() ? t.hasWishlist : ''}</td>
+            <td class="small"><AddressOrNote json={p.address} note={t.noAddress} /></td>
             <td>
               <form class="inline" method="post" action={`${base}/participants/${p.id}/delete`} onsubmit={rosterWarning}>
                 <button class="secondary outline">{copy.admin.removeButton}</button>

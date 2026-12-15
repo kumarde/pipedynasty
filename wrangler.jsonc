@@ -3,6 +3,8 @@
 	"name": "secret-santa",
 	"main": "src/index.tsx",
 	"compatibility_date": "2026-12-01",
+	// Static files (logo/favicon) served straight from img/, e.g. /pipe.jpeg.
+	"assets": { "directory": "./img" },
 	// Keep the *.workers.dev address live too (links already sent use it).
 	"workers_dev": true,
 	// Serve the site on the custom domain (Cloudflare manages its DNS record + certificate).
