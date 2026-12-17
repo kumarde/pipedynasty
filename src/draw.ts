@@ -20,12 +20,13 @@ function shuffle<T>(items: T[]): T[] {
 
 /**
  * Pick giver -> receiver for every participant: nobody draws themselves and no
- * excluded pair (in either direction) draws each other. Uses rejection sampling
- * (shuffle until valid), so every valid assignment is equally likely.
+ * blocked [giver, receiver] pair happens. Blocks are one-way; pass both
+ * directions for a two-way exclusion. Uses rejection sampling (shuffle until
+ * valid), so every valid assignment is equally likely.
  */
-export function draw(ids: number[], excluded: [number, number][]): Map<number, number> {
+export function draw(ids: number[], blockedPairs: [giver: number, receiver: number][]): Map<number, number> {
   if (ids.length < MIN_PEOPLE) throw new DrawError(copy.draw.tooFewPeople(MIN_PEOPLE))
-  const blocked = new Set(excluded.flatMap(([a, b]) => [`${a}:${b}`, `${b}:${a}`]))
+  const blocked = new Set(blockedPairs.map(([g, r]) => `${g}:${r}`))
   const ok = (g: number, r: number) => g !== r && !blocked.has(`${g}:${r}`)
 
   for (let t = 0; t < MAX_TRIES; t++) {

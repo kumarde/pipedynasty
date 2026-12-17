@@ -152,7 +152,11 @@ export const copy = {
       alreadyInEvent: 'Someone with that email is already in this event.',
       confirmRosterChange: 'Changing the roster clears the current draw. Continue?',
 
-      exclusionsHeading: 'Exclusions (these pairs never draw each other)',
+      exclusionsHeading: 'Exclusions (→ one way, ↔ both ways)',
+      exclusionKindLabel: 'Exclusion type',
+      exclusionOneWay: "→ can't give to",
+      exclusionTwoWay: "↔ can't give to or get from",
+      exclusionAlreadySet: 'Those two already have an exclusion that covers this.',
       addExclusionButton: 'Add exclusion',
       pickTwoDifferent: 'Pick two different people.',
 

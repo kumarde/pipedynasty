@@ -411,9 +411,10 @@ app.get('/admin/e/:id', async (c) => {
     c.env.DB.prepare('SELECT id, name, email, wishlist, address FROM participants WHERE event_id = ? ORDER BY name')
       .bind(event.id).all<Participant>(),
     c.env.DB.prepare(
-      `SELECT x.a_id, x.b_id, a.name AS a_name, b.name AS b_name FROM exclusions x
-       JOIN participants a ON a.id = x.a_id JOIN participants b ON b.id = x.b_id WHERE x.event_id = ?`,
-    ).bind(event.id).all<{ a_id: number; b_id: number; a_name: string; b_name: string }>(),
+      `SELECT x.a_id, x.b_id, x.mutual, a.name AS a_name, b.name AS b_name FROM exclusions x
+       JOIN participants a ON a.id = x.a_id JOIN participants b ON b.id = x.b_id WHERE x.event_id = ?
+       ORDER BY a.name, b.name`,
+    ).bind(event.id).all<{ a_id: number; b_id: number; mutual: number; a_name: string; b_name: string }>(),
     isDrawn(c.env, event.id),
   ])
   const base = `/admin/e/${event.id}`
@@ -452,7 +453,7 @@ app.get('/admin/e/:id', async (c) => {
     <ul>
       {excl.map((x) => (
         <li>
-          {x.a_name} ↔ {x.b_name}{' '}
+          {x.a_name} {x.mutual ? '↔' : '→'} {x.b_name}{' '}
           <form class="inline" method="post" action={`${base}/exclusions/delete`}>
             <input type="hidden" name="a" value={x.a_id} /><input type="hidden" name="b" value={x.b_id} />
             <button class="secondary outline">{copy.admin.removeButton}</button>
@@ -462,6 +463,10 @@ app.get('/admin/e/:id', async (c) => {
     </ul>
     <form method="post" action={`${base}/exclusions`} role="group">
       <select name="a" required>{options}</select>
+      <select name="kind" aria-label={t.exclusionKindLabel}>
+        <option value="one-way" selected>{t.exclusionOneWay}</option>
+        <option value="two-way">{t.exclusionTwoWay}</option>
+      </select>
       <select name="b" required>{options}</select>
       <button type="submit">{t.addExclusionButton}</button>
     </form>
@@ -515,16 +520,40 @@ app.post('/admin/e/:id/participants/:pid/delete', async (c) => {
 
 app.post('/admin/e/:id/exclusions', async (c) => {
   const eventId = Number(c.req.param('id'))
+  const back = () => c.redirect(`/admin/e/${eventId}`)
   const f = await form(c)
-  const [a, b] = [Number(f.a), Number(f.b)].sort((x, y) => x - y)
-  if (a === b) flash(c, copy.admin.event.pickTwoDifferent)
-  else {
-    await c.env.DB.prepare(
-      `INSERT OR IGNORE INTO exclusions (event_id, a_id, b_id)
-       SELECT ?, ?, ? WHERE (SELECT COUNT(*) FROM participants WHERE event_id = ? AND id IN (?, ?)) = 2`,
-    ).bind(eventId, a, b, eventId, a, b).run()
+  const [a, b] = [Number(f.a), Number(f.b)] // a can't give to b (and, if two-way, b can't give to a)
+  if (a === b) {
+    flash(c, copy.admin.event.pickTwoDifferent)
+    return back()
   }
-  return c.redirect(`/admin/e/${eventId}`)
+  const db = c.env.DB
+  const { results: found } = await db.prepare('SELECT id FROM participants WHERE event_id = ? AND id IN (?, ?)')
+    .bind(eventId, a, b).all()
+  if (found.length !== 2) return back()
+
+  // Rows already linking these two people, in either direction.
+  const { results: existing } = await db.prepare(
+    'SELECT a_id, b_id, mutual FROM exclusions WHERE event_id = ? AND a_id IN (?, ?) AND b_id IN (?, ?)',
+  ).bind(eventId, a, b, a, b).all<{ a_id: number; b_id: number; mutual: number }>()
+  const hasTwoWay = existing.some((x) => x.mutual)
+  const hasSame = existing.some((x) => !x.mutual && x.a_id === a && x.b_id === b)
+  const hasReverse = existing.some((x) => !x.mutual && x.a_id === b && x.b_id === a)
+
+  // Asking for both directions, or one-way when the other way is already set, gives one two-way row.
+  const twoWay = f.kind === 'two-way' || hasReverse
+  if (hasTwoWay || (!twoWay && hasSame)) {
+    flash(c, copy.admin.event.exclusionAlreadySet)
+  } else if (twoWay) {
+    const [lo, hi] = a < b ? [a, b] : [b, a]
+    await db.batch([
+      db.prepare('DELETE FROM exclusions WHERE event_id = ? AND a_id IN (?, ?) AND b_id IN (?, ?)').bind(eventId, a, b, a, b),
+      db.prepare('INSERT INTO exclusions (event_id, a_id, b_id, mutual) VALUES (?, ?, ?, 1)').bind(eventId, lo, hi),
+    ])
+  } else {
+    await db.prepare('INSERT INTO exclusions (event_id, a_id, b_id, mutual) VALUES (?, ?, ?, 0)').bind(eventId, a, b).run()
+  }
+  return back()
 })
 
 app.post('/admin/e/:id/exclusions/delete', async (c) => {
@@ -539,10 +568,13 @@ app.post('/admin/e/:id/draw', async (c) => {
   const eventId = Number(c.req.param('id'))
   const [{ results: people }, { results: excl }] = await Promise.all([
     c.env.DB.prepare('SELECT id FROM participants WHERE event_id = ?').bind(eventId).all<{ id: number }>(),
-    c.env.DB.prepare('SELECT a_id, b_id FROM exclusions WHERE event_id = ?').bind(eventId).all<{ a_id: number; b_id: number }>(),
+    c.env.DB.prepare('SELECT a_id, b_id, mutual FROM exclusions WHERE event_id = ?').bind(eventId)
+      .all<{ a_id: number; b_id: number; mutual: number }>(),
   ])
+  const blocked = excl.flatMap((x): [number, number][] =>
+    x.mutual ? [[x.a_id, x.b_id], [x.b_id, x.a_id]] : [[x.a_id, x.b_id]])
   try {
-    const pairs = draw(people.map((p) => p.id), excl.map((x) => [x.a_id, x.b_id]))
+    const pairs = draw(people.map((p) => p.id), blocked)
     const insert = c.env.DB.prepare('INSERT INTO matches (event_id, giver_id, receiver_id) VALUES (?, ?, ?)')
     await c.env.DB.batch([clearMatches(c.env, eventId), ...[...pairs].map(([g, r]) => insert.bind(eventId, g, r))])
     flash(c, copy.admin.event.drawSucceeded)

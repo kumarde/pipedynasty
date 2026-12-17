@@ -17,7 +17,7 @@ A small Secret Santa site that runs on Cloudflare Workers with D1.
 
 **What admins can do**
 - Create events and add or remove people.
-- Set exclusions, meaning pairs who must never draw each other.
+- Set exclusions. A one-way exclusion means A can't give to B, but B can still draw A. A two-way exclusion means neither can draw the other.
 - Draw or redraw matches.
 - Email everyone.
 - Manage other admins.
