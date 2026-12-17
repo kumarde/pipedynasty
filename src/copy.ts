@@ -145,6 +145,8 @@ export const copy = {
       participantsHeading: 'Participants',
       hasWishlist: '📝 wishlist',
       noAddress: 'No address',
+      editAddress: 'Edit address',
+      addAddress: 'Add address',
       namePlaceholder: 'Name',
       emailPlaceholder: 'Email',
       addButton: 'Add',
@@ -172,6 +174,15 @@ export const copy = {
         `Sent ${sent} emails${failed ? `, ${failed} failed (see logs)` : ''}.`,
       deleteButton: 'Delete event',
       confirmDelete: 'Delete this event and everything in it?',
+    },
+
+    /** An admin editing a participant's mailing address. */
+    address: {
+      title: (name: string) => `${name}'s mailing address`,
+      note: 'Clear every field to remove the address.',
+      back: '← Back to event',
+      saved: (name: string) => `Saved ${name}'s address.`,
+      removed: (name: string) => `Removed ${name}'s address.`,
     },
 
     admins: {

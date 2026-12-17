@@ -117,13 +117,16 @@ const AddressOrNote = ({ json, note }: { json: string | null; note: string }) =>
   return a ? <AddressBlock address={a} /> : <em>{note}</em>
 }
 
-const AddressForm = ({ action, value, errors }: { action: string; value: Address; errors: string[] }) => {
+/** `autofill` is off when an admin edits someone else's address, so the browser doesn't offer the admin's own. */
+const AddressForm = ({ action, value, errors, autofill = true }: {
+  action: string; value: Address; errors: string[]; autofill?: boolean
+}) => {
   const t = copy.address
   // No `required` attributes: submitting every field blank is how you remove your address.
   const field = (k: keyof Address, autocomplete: string) => (
     <label>
       {t.labels[k]}
-      <input name={k} value={value[k]} maxlength={ADDRESS_MAX[k]} autocomplete={autocomplete} />
+      <input name={k} value={value[k]} maxlength={ADDRESS_MAX[k]} autocomplete={autofill ? autocomplete : 'off'} />
     </label>
   )
   return (
@@ -433,7 +436,10 @@ app.get('/admin/e/:id', async (c) => {
         {people.map((p) => (
           <tr>
             <td>{p.name}</td><td>{p.email}</td><td>{p.wishlist.trim() ? t.hasWishlist : ''}</td>
-            <td class="small"><AddressOrNote json={p.address} note={t.noAddress} /></td>
+            <td class="small">
+              <AddressOrNote json={p.address} note={t.noAddress} />
+              <br /><a href={`${base}/participants/${p.id}/address`}>{p.address ? t.editAddress : t.addAddress}</a>
+            </td>
             <td>
               <form class="inline" method="post" action={`${base}/participants/${p.id}/delete`} onsubmit={rosterWarning}>
                 <button class="secondary outline">{copy.admin.removeButton}</button>
@@ -516,6 +522,47 @@ app.post('/admin/e/:id/participants/:pid/delete', async (c) => {
     c.env.DB.prepare('DELETE FROM participants WHERE id = ? AND event_id = ?').bind(Number(c.req.param('pid')), eventId),
   ])
   return c.redirect(`/admin/e/${eventId}`)
+})
+
+/** Loads the event and one of its participants from the URL, or null if either is missing. */
+async function adminParticipant(c: C) {
+  const event = await getEvent(c.env, Number(c.req.param('id')))
+  const p = event && (await c.env.DB.prepare(
+    'SELECT id, name, email, wishlist, address FROM participants WHERE id = ? AND event_id = ?',
+  ).bind(Number(c.req.param('pid')), event.id).first<Participant>())
+  return event && p ? { event, p } : null
+}
+
+function adminAddressPage(c: C, event: Event, p: Participant, value: Address, errors: string[] = []) {
+  const t = copy.admin.address
+  return Page(c, t.title(p.name), <>
+    <p>{event.name} · {p.email}</p>
+    <p><small>{t.note}</small></p>
+    <AddressForm action={`/admin/e/${event.id}/participants/${p.id}/address`} value={value} errors={errors} autofill={false} />
+    <p><a href={`/admin/e/${event.id}`}>{t.back}</a></p>
+  </>)
+}
+
+app.get('/admin/e/:id/participants/:pid/address', async (c) => {
+  const found = await adminParticipant(c)
+  if (!found) return c.notFound()
+  const { event, p } = found
+  return adminAddressPage(c, event, p, loadAddress(p.address) ?? { ...EMPTY_ADDRESS, country: copy.address.defaultCountry })
+})
+
+app.post('/admin/e/:id/participants/:pid/address', async (c) => {
+  const found = await adminParticipant(c)
+  if (!found) return c.notFound()
+  const { event, p } = found
+  const result = parseAddress(await form(c))
+  if (!result.ok) {
+    c.status(422)
+    return adminAddressPage(c, event, p, result.address, result.errors)
+  }
+  await c.env.DB.prepare('UPDATE participants SET address = ? WHERE id = ?')
+    .bind(result.address && JSON.stringify(result.address), p.id).run()
+  flash(c, result.address ? copy.admin.address.saved(p.name) : copy.admin.address.removed(p.name))
+  return c.redirect(`/admin/e/${event.id}`)
 })
 
 app.post('/admin/e/:id/exclusions', async (c) => {
